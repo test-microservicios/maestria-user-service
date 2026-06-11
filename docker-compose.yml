@@ -1,0 +1,50 @@
+# maestria-user-service — standalone polyrepo compose.
+#
+# This service persists state as JSON files (user_profiles.json,
+# upgraded_roles.json) by design — a documented academic divergence from
+# the PG-per-service target. See README.md for the rationale.
+#
+# Wiring contract:
+# - PROTO_PATH points at /app/protos/ where the Dockerfile copies the
+#   in-repo contracts/ directory. Runtime reads user.proto from there.
+#   The service also falls back to /app/protos automatically when
+#   PROTO_PATH is unset (so raw `docker run` is self-bootstrapping), but
+#   we set it explicitly here for clarity and to match the standalone
+#   contract.
+# - The service joins the external `maestria_network` created by
+#   maestria-infra. Bring infra up first:
+#       docker network create maestria_network
+#       docker compose -f <maestria-infra>/docker-compose.yml up -d
+# - JSON files are seeded into the image at /app/ (matches the
+#   Dockerfile's WORKDIR=/app and the controller's
+#   `path.join(process.cwd(), 'user_profiles.json')` resolution).
+# - user-service-data is a named volume that can be mounted at /app/ to
+#   persist mutations across container restarts (uncomment the volume
+#   line below in production).
+
+services:
+  user-service:
+    build:
+      context: .
+      dockerfile: ./Dockerfile
+    image: maestria-user-service:latest
+    container_name: maestria-user-service
+    restart: unless-stopped
+    environment:
+      PROTO_PATH: /app/protos
+    # volumes:
+    #   - user-service-data:/app
+    healthcheck:
+      test: ["CMD", "node", "-e", "const n=require('net');const s=n.createConnection(50051,'127.0.0.1');s.on('connect',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000);"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - maestria_network
+
+# volumes:
+#   user-service-data:
+
+networks:
+  maestria_network:
+    external: true

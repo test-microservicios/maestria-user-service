@@ -1,0 +1,47 @@
+name: ci
+
+# `on:` is quoted below to avoid the YAML 1.1 `on: true` boolean trap
+# (some parsers, including PyYAML with default Loader, turn bare `on`
+# into the boolean `true` instead of treating it as a key).
+"on":
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Source lint runs as part of the service's own ts-jest unit suite, so we
+      # skip eslint here (matches the pattern used by maestria-infra: structural
+      # tests ARE the quality gate for layout/config repos).
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Build (standalone NestJS image)
+        run: docker build -t maestria-user-service:ci .
+
+      - name: Verify container boots
+        # PROTO_PATH points at the in-image /app/protos (Dockerfile copies
+        # contracts/ -> /app/protos/ at build time). The service's src/main.ts
+        # already falls back to /app/protos when PROTO_PATH is unset AND
+        # /app/protos/user.proto exists, so raw `docker run` is self-bootstrapping.
+        run: |
+          docker run --rm -d --name ci-user-service -p 50051:50051 maestria-user-service:ci
+          sleep 5
+          docker exec ci-user-service node -e "const n=require('net');const s=n.createConnection(50051,'127.0.0.1');s.on('connect',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000);"
+          docker rm -f ci-user-service
